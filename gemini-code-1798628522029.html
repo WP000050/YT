@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>YouTube Les-Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen font-sans">
+
+  <div class="max-w-6xl mx-auto p-6">
+    <!-- Waarschuwing bij lokaal openen via file:// -->
+    <div id="fileProtocolBanner" class="hidden mb-5 p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm">
+      <strong>Let op:</strong> Je opent dit bestand via <code>file://</code>. YouTube kan dan <strong>Fout 153</strong> geven omdat er geen geldige HTTP(S)-origin wordt meegestuurd. Host het bestand bij voorkeur op GitHub Pages, een interne webserver of gebruik de fallback-knoppen in de speler.
+    </div>
+
+    <!-- Header -->
+    <header class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">YouTube Les-Dashboard</h1>
+        <p class="text-slate-600 text-sm">Plak je links hieronder om een overzicht voor in de klas te maken.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button id="toggleInputBtn" onclick="toggleInput()" class="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium hover:bg-slate-50 shadow-sm hidden">
+          Links aanpassen
+        </button>
+        <button id="shareBtn" onclick="copyShareLink()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 shadow-sm hidden">
+          Kopieer deelbare link
+        </button>
+      </div>
+    </header>
+
+    <!-- Invoerveld -->
+    <section id="inputSection" class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-8">
+      <label for="ytLinks" class="block font-semibold mb-2 text-slate-700">Plak hier je YouTube-links (één per regel):</label>
+      <textarea id="ytLinks" rows="5" class="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm font-mono" placeholder="https://www.youtube.com/watch?v=...&#10;https://youtu.be/...&#10;Optioneel: voeg een titel toe na een | teken, bv: https://youtu.be/abc123 | Mijn lesvideo"></textarea>
+      <div class="mt-4 flex flex-wrap gap-3 items-center">
+        <button onclick="generateDashboard()" class="px-5 py-2.5 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition shadow-sm">
+          Genereer Dashboard
+        </button>
+        <button onclick="clearAll()" class="px-4 py-2.5 text-slate-600 hover:text-red-600 text-sm font-medium">
+          Wis alles
+        </button>
+        <span class="text-xs text-slate-400 ml-auto">Start via youtube-nocookie.com met automatische fallback.</span>
+      </div>
+    </section>
+
+    <!-- Video Grid -->
+    <section id="videoGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"></section>
+  </div>
+
+  <!-- Video Modal (Overlay) -->
+  <div id="videoModal" class="fixed inset-0 bg-slate-950/90 hidden items-center justify-center z-50 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-5xl bg-black rounded-xl overflow-hidden shadow-2xl flex flex-col">
+      <!-- Bovenbalk -->
+      <div class="flex justify-between items-center px-5 py-3 bg-slate-900 text-white gap-3">
+        <span id="modalTitle" class="font-medium truncate">Video afspelen</span>
+        <button onclick="closeModal()" class="px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold transition flex items-center gap-2 shrink-0">
+          ← Terug naar overzicht
+        </button>
+      </div>
+
+      <!-- Speler -->
+      <div class="relative w-full bg-black" style="padding-top: 56.25%;">
+        <iframe
+          id="playerFrame"
+          class="absolute inset-0 w-full h-full"
+          src=""
+          referrerpolicy="strict-origin-when-cross-origin"
+          frameborder="0"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen
+        ></iframe>
+      </div>
+
+      <!-- Fallback-balk -->
+      <div id="fallbackBar" class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-slate-900/95 border-t border-slate-800 text-xs sm:text-sm text-slate-300">
+        <span id="playerModeLabel">Modus: Privacy-enhanced embed (nocookie)</span>
+        <div class="flex flex-wrap gap-2">
+          <button id="switchEmbedBtn" onclick="toggleEmbedDomain()" class="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded-lg font-medium transition">
+            Probeer standaard embed
+          </button>
+          <a id="watchExternalLink" href="#" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition">
+            Open in nieuw tabblad ↗
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentVideos = [];
+    let activeVideoId = null;
+    let useNoCookie = true;
+    let loadWatchdog = null;
+
+    window.onload = () => {
+      if (window.location.protocol === 'file:') {
+        document.getElementById('fileProtocolBanner').classList.remove('hidden');
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const encodedData = params.get('data');
+      if (encodedData) {
+        try {
+          const decoded = decodeURIComponent(atob(encodedData));
+          document.getElementById('ytLinks').value = decoded;
+          generateDashboard(true);
+        } catch (e) {
+          console.error("Kon de gedeelde links niet lezen.");
+        }
+      }
+    };
+
+    function extractVideoId(url) {
+      const regex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([^"&?\/\s]{11})/;
+      const match = url.match(regex);
+      return match ? match[1] : null;
+    }
+
+    function generateDashboard(hideInput = true) {
+      const rawText = document.getElementById('ytLinks').value.trim();
+      const lines = rawText.split('\n').map(l => l.trim()).filter(l => l !== '');
+      const grid = document.getElementById('videoGrid');
+      grid.innerHTML = '';
+      currentVideos = [];
+
+      lines.forEach((line, index) => {
+        const parts = line.split('|');
+        const url = parts[0].trim();
+        const customTitle = parts[1] ? parts[1].trim() : `Video ${index + 1}`;
+        const videoId = extractVideoId(url);
+
+        if (videoId) {
+          currentVideos.push({ id: videoId, title: customTitle });
+          const card = document.createElement('div');
+          card.className = "bg-white rounded-xl overflow-hidden shadow-sm border border-slate-200 hover:shadow-md hover:border-blue-400 transition cursor-pointer group flex flex-col";
+          card.onclick = () => openModal(videoId, customTitle);
+          card.innerHTML = `
+            <div class="relative aspect-video bg-slate-200 overflow-hidden">
+              <img src="https://img.youtube.com/vi/${videoId}/hqdefault.jpg" alt="${escapeHtml(customTitle)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">
+              <div class="absolute inset-0 bg-black/20 group-hover:bg-black/40 flex items-center justify-center transition">
+                <div class="w-14 h-14 bg-red-600/95 rounded-full flex items-center justify-center shadow-lg group-hover:scale-110 transition">
+                  <svg class="w-7 h-7 text-white ml-1" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                </div>
+              </div>
+            </div>
+            <div class="p-4 flex items-center justify-between">
+              <h3 class="font-semibold text-slate-800 truncate">${escapeHtml(customTitle)}</h3>
+              <span class="text-xs font-medium text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full shrink-0 ml-2">Afspelen</span>
+            </div>
+          `;
+          grid.appendChild(card);
+        }
+      });
+
+      if (currentVideos.length > 0 && hideInput) {
+        document.getElementById('inputSection').classList.add('hidden');
+        document.getElementById('toggleInputBtn').classList.remove('hidden');
+        document.getElementById('shareBtn').classList.remove('hidden');
+      }
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function buildEmbedUrl(videoId, nocookie) {
+      const host = nocookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
+      return `${host}/embed/${videoId}?autoplay=1&rel=0&modestbranding=1`;
+    }
+
+    function updateFallbackUi() {
+      const label = document.getElementById('playerModeLabel');
+      const btn = document.getElementById('switchEmbedBtn');
+      const extLink = document.getElementById('watchExternalLink');
+
+      if (activeVideoId) {
+        extLink.href = `https://www.youtube.com/watch?v=${activeVideoId}`;
+      }
+
+      if (useNoCookie) {
+        label.textContent = "Modus: Privacy-enhanced embed (nocookie)";
+        btn.textContent = "Probeer standaard embed";
+      } else {
+        label.textContent = "Modus: Standaard YouTube-embed (fallback)";
+        btn.textContent = "Terug naar nocookie";
+      }
+    }
+
+    function loadActivePlayer() {
+      const frame = document.getElementById('playerFrame');
+      frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      updateFallbackUi();
+      frame.src = buildEmbedUrl(activeVideoId, useNoCookie);
+
+      clearTimeout(loadWatchdog);
+      // Als de pagina via file:// draait en na 3,5s nog nocookie gebruikt, markeer fallback-knop visueel
+      loadWatchdog = setTimeout(() => {
+        if (window.location.protocol === 'file:' && useNoCookie) {
+          document.getElementById('playerModeLabel').innerHTML =
+            '<span class="text-amber-400 font-medium">Mogelijke Fout 153 door file:// — gebruik de fallback-knoppen hiernaast.</span>';
+        }
+      }, 3500);
+    }
+
+    function openModal(videoId, title) {
+      activeVideoId = videoId;
+      useNoCookie = true;
+      document.getElementById('modalTitle').textContent = title;
+      loadActivePlayer();
+
+      const modal = document.getElementById('videoModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function toggleEmbedDomain() {
+      if (!activeVideoId) return;
+      useNoCookie = !useNoCookie;
+      loadActivePlayer();
+    }
+
+    function closeModal() {
+      clearTimeout(loadWatchdog);
+      activeVideoId = null;
+      document.getElementById('playerFrame').src = '';
+      const modal = document.getElementById('videoModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function toggleInput() {
+      document.getElementById('inputSection').classList.toggle('hidden');
+    }
+
+    function clearAll() {
+      document.getElementById('ytLinks').value = '';
+      document.getElementById('videoGrid').innerHTML = '';
+      document.getElementById('toggleInputBtn').classList.add('hidden');
+      document.getElementById('shareBtn').classList.add('hidden');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    function copyShareLink() {
+      const rawText = document.getElementById('ytLinks').value.trim();
+      const encoded = btoa(encodeURIComponent(rawText));
+      const shareUrl = `${window.location.origin}${window.location.pathname}?data=${encoded}`;
+      navigator.clipboard.writeText(shareUrl).then(() => {
+        const btn = document.getElementById('shareBtn');
+        const original = btn.textContent;
+        btn.textContent = "Link gekopieerd!";
+        setTimeout(() => btn.textContent = original, 2500);
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeModal();
+    });
+  </script>
+</body>
+</html>
